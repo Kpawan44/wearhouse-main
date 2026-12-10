@@ -5,7 +5,6 @@ import {
   Building, 
   Lock, 
   User as UserIcon, 
-  KeyRound, 
   Play, 
   RefreshCw, 
   AlertCircle, 
@@ -90,34 +89,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
     }
   }, [activeWarehouses, selectedWarehouseId]);
 
-  const handleQuickSuperAdminLogin = async (whId?: string) => {
-    setUsername('chinarsales737@gmail.com');
-    setPassword('');
-    setError('');
-    const activeName = 'Chinar Sales (Super Admin)';
-    const activeRole: UserRole = 'Super Admin';
-    const activeWh = whId || selectedWarehouseId || 'WH-001';
-
-    // Bridge authentication to Firebase Custom Token
-    await authenticateViaBridge('chinarsales737@gmail.com', '123456');
-
-    // Log Audit
-    const logId = `AUD-${Date.now()}-${Math.floor(Math.random() * 1000000000)}`;
-    setDoc(doc(db, 'auditLogs', logId), {
-      id: logId,
-      date: new Date().toISOString().slice(0, 10),
-      time: new Date().toLocaleTimeString(),
-      user: `${activeName} (${activeRole})`,
-      action: 'Super Admin Quick PIN Login',
-      module: 'Access Gatekeeper',
-      details: `Super Admin root terminal session authenticated.`
-    }).catch(() => {});
-
-    if (onLocalLogin) {
-      onLocalLogin(activeName, activeRole, activeWh);
-    }
-  };
-
   // Handle standard Email & Password Submit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,37 +109,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
     }
 
     try {
-      // 0. Hardened Super Admin Root Access for chinarsales737@gmail.com with PIN 123456
-      const isSuperAdminCredential = 
-        (email === 'chinarsales737@gmail.com' || username.trim().toLowerCase() === 'chinarsales737' || username.trim().toLowerCase() === 'superadmin') && 
-        password.trim() === '123456';
-
-      if (isSuperAdminCredential && !isSignUp) {
-        const activeName = 'Chinar Sales (Super Admin)';
-        const activeRole: UserRole = 'Super Admin';
-        const activeWh = selectedWarehouseId || 'WH-001';
-
-        // Bridge authentication to Firebase Custom Token
-        await authenticateViaBridge('chinarsales737@gmail.com', '123456');
-
-        // Write Audit Log
-        const logId = `AUD-${Date.now()}-${Math.floor(Math.random() * 1000000000)}`;
-        setDoc(doc(db, 'auditLogs', logId), {
-          id: logId,
-          date: new Date().toISOString().slice(0, 10),
-          time: new Date().toLocaleTimeString(),
-          user: `${activeName} (${activeRole})`,
-          action: 'Super Admin Authorized Login',
-          module: 'Access Gatekeeper',
-          details: `Super Admin root terminal session authenticated.`
-        }).catch(() => {});
-
-        if (onLocalLogin) {
-          onLocalLogin(activeName, activeRole, activeWh);
-          return;
-        }
-      }
-
       const roleToAssign: UserRole = selectedRole === 'Super Admin' 
         ? 'Store Operator' 
         : selectedRole;
@@ -233,12 +173,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
           return;
         }
       } else {
-        // 1. Silent Firebase Auth attempt (if Email provider is enabled in Firebase Console)
+        // 1. Firebase Auth is the single source of truth for credentials.
         let firebaseUid: string | null = null;
+        let lastAuthErrorCode: string = '';
         try {
           const userCredential = await signInWithEmailAndPassword(auth, email, password);
           firebaseUid = userCredential.user?.uid || null;
         } catch (authErr: any) {
+          lastAuthErrorCode = authErr.code || '';
           const isExpectedAuthError = 
             authErr.code === 'auth/operation-not-allowed' ||
             authErr.code === 'auth/network-request-failed' ||
@@ -252,71 +194,74 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
           }
         }
 
-        // 2. Direct Firestore Database Authentication & Profile Lookup (READ-ONLY)
-        let userData: any = null;
-        if (firebaseUid) {
-          const userDocSnap = await getDoc(doc(db, 'users', firebaseUid));
-          if (userDocSnap.exists()) {
-            userData = userDocSnap.data();
+        // 2. If the Email/Password provider rejected or is unavailable, fall back
+        // to the server-side auth bridge. That endpoint verifies the PIN against
+        // the user record on the server and only then mints a custom token, so a
+        // success here is still a verified credential, not a client-side guess.
+        if (!firebaseUid) {
+          const bridgeResult = await authenticateViaBridge(email, password);
+          if (bridgeResult.success && bridgeResult.uid) {
+            firebaseUid = bridgeResult.uid;
           }
         }
 
-        // If not found by direct Firebase UID, lookup matching profile by email or username
-        if (!userData) {
-          const allUsersSnap = await getDocs(collection(db, 'users'));
-          allUsersSnap.forEach((docItem) => {
-            const data = docItem.data();
-            if (
-              data.email?.toLowerCase() === email || 
-              data.username?.toLowerCase() === username.trim().toLowerCase() ||
-              data.name?.toLowerCase() === username.trim().toLowerCase()
-            ) {
-              userData = data;
-            }
-          });
+        // 3. A verified Firebase Auth session is mandatory. There is deliberately
+        // no fallback that logs a user in from their Firestore profile alone:
+        // reading a profile proves the account exists, never that the person at
+        // the keyboard knows its password.
+        if (!firebaseUid) {
+          setError(
+            lastAuthErrorCode === 'auth/operation-not-allowed' || lastAuthErrorCode === 'auth/configuration-not-found'
+              ? 'Sign-in is not available: the Email/Password provider is disabled for this Firebase project. Please contact a Super Administrator.'
+              : 'Access Denied: Invalid username or password.'
+          );
+          setIsLoading(false);
+          return;
         }
 
-        if (userData) {
-          if (userData.status === 'Disabled') {
-            setError('Access Denied: This user account is disabled. Please contact a Super Administrator.');
-            setIsLoading(false);
-            return;
-          }
-
-          const activeRole = userData.role;
-
-          if (
-            activeRole !== 'Super Admin' &&
-            activeRole !== 'Store Operator' &&
-            activeRole !== 'Viewer'
-          ) {
-            setError('Access Denied: Your user profile has no valid role assigned.');
-            setIsLoading(false);
-            return;
-          }
-
-          const activeName: string = userData.name || username.trim() || 'Authorized Operator';
-          const activeWh: string = userData.warehouseId || whCode;
-
-          // Write Audit Log
-          const logId = `AUD-${Date.now()}-${Math.floor(Math.random() * 1000000000)}`;
-          await setDoc(doc(db, 'auditLogs', logId), {
-            id: logId,
-            date: new Date().toISOString().slice(0, 10),
-            time: new Date().toLocaleTimeString(),
-            user: `${activeName} (${activeRole})`,
-            action: 'User Login',
-            module: 'Access Gatekeeper',
-            details: `Terminal session authenticated for warehouse ${activeWh}`
-          });
-
-          if (onLocalLogin) {
-            onLocalLogin(activeName, activeRole, activeWh);
-            return;
-          }
-        } else {
+        // 4. Load the authorization profile for the authenticated UID only.
+        const userDocSnap = await getDoc(doc(db, 'users', firebaseUid));
+        if (!userDocSnap.exists()) {
           setError('Access Denied: No authorized user profile exists for this account. Please contact a Super Administrator.');
           setIsLoading(false);
+          return;
+        }
+
+        const userData: any = userDocSnap.data();
+
+        if (userData.status === 'Disabled') {
+          setError('Access Denied: This user account is disabled. Please contact a Super Administrator.');
+          setIsLoading(false);
+          return;
+        }
+
+        const activeRole = userData.role;
+        if (
+          activeRole !== 'Super Admin' &&
+          activeRole !== 'Store Operator' &&
+          activeRole !== 'Viewer'
+        ) {
+          setError('Access Denied: Your user profile has no valid role assigned.');
+          setIsLoading(false);
+          return;
+        }
+
+        const activeName: string = userData.name || username.trim() || 'Authorized Operator';
+        const activeWh: string = userData.warehouseId || whCode;
+
+        const logId = `AUD-${Date.now()}-${Math.floor(Math.random() * 1000000000)}`;
+        await setDoc(doc(db, 'auditLogs', logId), {
+          id: logId,
+          date: new Date().toISOString().slice(0, 10),
+          time: new Date().toLocaleTimeString(),
+          user: `${activeName} (${activeRole})`,
+          action: 'User Login',
+          module: 'Access Gatekeeper',
+          details: `Terminal session authenticated for warehouse ${activeWh}`
+        });
+
+        if (onLocalLogin) {
+          onLocalLogin(activeName, activeRole, activeWh);
           return;
         }
       }
@@ -590,17 +535,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
                 )}
               </button>
 
-              {!isSignUp && (
-                <button
-                  type="button"
-                  onClick={() => handleQuickSuperAdminLogin()}
-                  className="w-full bg-gradient-to-r from-purple-950/80 via-indigo-950/80 to-slate-900 border border-purple-500/40 hover:border-purple-400 text-purple-200 hover:text-white font-bold py-2 rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md"
-                  title="Direct Root Access for chinarsales737@gmail.com"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-purple-400" />
-                  <span>⚡ Quick Super Admin Access (PIN: 123456)</span>
-                </button>
-              )}
             </div>
           </form>
         </div>

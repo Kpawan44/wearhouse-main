@@ -432,11 +432,14 @@ export async function runIdempotent<T>(
  * Key Generators for Domain Transactions
  */
 export const IdempotencyKeys = {
-  inward: (grnNumber: string, itemCode?: string) => 
-    `INWARD_${grnNumber.trim().toUpperCase()}${itemCode ? `_${itemCode.trim().toUpperCase()}` : ''}`,
+  // `lineId` distinguishes separate line items sharing one SKU inside a single
+  // voucher. Without it, the second line of a two-line GRN for the same SKU
+  // reused the first line's key and was silently skipped as a duplicate.
+  inward: (grnNumber: string, itemCode?: string, lineId?: string) => 
+    `INWARD_${grnNumber.trim().toUpperCase()}${itemCode ? `_${itemCode.trim().toUpperCase()}` : ''}${lineId ? `_${lineId.trim().toUpperCase()}` : ''}`,
   
-  outward: (dispatchNumber: string, itemCode: string) => 
-    `OUTWARD_${dispatchNumber.trim().toUpperCase()}_${itemCode.trim().toUpperCase()}`,
+  outward: (dispatchNumber: string, itemCode: string, lineId?: string) => 
+    `OUTWARD_${dispatchNumber.trim().toUpperCase()}_${itemCode.trim().toUpperCase()}${lineId ? `_${lineId.trim().toUpperCase()}` : ''}`,
   
   transferCreate: (transferNumber: string) => 
     `TRF_CREATE_${transferNumber.trim().toUpperCase()}`,

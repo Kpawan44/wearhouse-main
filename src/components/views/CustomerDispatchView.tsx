@@ -209,7 +209,8 @@ export const CustomerDispatchView: React.FC<CustomerDispatchViewProps> = ({
         s.itemCode === code && 
         (s.warehouseId === editingDispatch.warehouseId || (s.warehouseName && editingDispatch.warehouseName && s.warehouseName.toLowerCase() === editingDispatch.warehouseName.toLowerCase()))
       );
-      const currentAvailable = sourceStock ? getLiveAvailableQty(sourceStock, warehouses) : 0;
+      // availableQty only: editing a dispatch re-deducts from the same bucket.
+      const currentAvailable = sourceStock ? (sourceStock.availableQty || 0) : 0;
       const prevDispatchedForThis = origQtyMap[code] || 0;
       const maxPossible = currentAvailable + prevDispatchedForThis;
 
@@ -397,7 +398,11 @@ export const CustomerDispatchView: React.FC<CustomerDispatchViewProps> = ({
       }
 
       const sourceStock = stocks.find(s => s.itemCode === code && s.warehouseId === warehouseId);
-      const available = sourceStock ? getLiveAvailableQty(sourceStock, warehouses) : 0;
+      // Dispatch deducts availableQty only, so the guard has to measure
+      // availableQty. getLiveAvailableQty() folds in inTransitQty at a primary
+      // warehouse, which is right for reporting but would allow dispatching
+      // goods that have not landed yet.
+      const available = sourceStock ? (sourceStock.availableQty || 0) : 0;
 
       if (available < requiredQty) {
         setFormError(`NEGATIVE SALES BLOCK: Outbound sales/dispatches cannot exceed available inventory in secondary warehouses! Selected warehouse (${selectedWh.name}) only has ${available} ${selectedProd.unit || 'Pcs'}(s) of "${selectedProd.name}" on-hand. You are attempting to sell/dispatch ${requiredQty} Pcs.`);
@@ -414,11 +419,15 @@ export const CustomerDispatchView: React.FC<CustomerDispatchViewProps> = ({
         return;
       }
 
-      // Sequentially save each dispatch outward entry (one per product line)
-      for (const item of items) {
+      // Sequentially save each dispatch outward entry (one per product line).
+      // `lineId` is stable for a given voucher and row position, which keeps
+      // each line's idempotency key distinct even when two rows share one SKU.
+      for (let lineIndex = 0; lineIndex < items.length; lineIndex++) {
+        const item = items[lineIndex];
         const selectedProd = products.find(p => p.itemCode === item.itemCode)!;
         const numQty = typeof item.qty === 'number' ? item.qty : (parseFloat(item.qty) || 0);
         await onAddOutward({
+          lineId: `L${lineIndex + 1}`,
           dispatchNumber: finalDispatchNum,
           date,
           customerId,
@@ -438,9 +447,16 @@ export const CustomerDispatchView: React.FC<CustomerDispatchViewProps> = ({
 
       setFormSuccess(`Dispatch order ${finalDispatchNum} successfully created with ${items.length} item(s), stock deducted, and ledger updated!`);
       setIsFormOpen(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setFormError('Failed to record dispatch transaction. Ensure cloud database connection is healthy.');
+      // Report what actually failed. A stock shortfall or an authorization
+      // refusal used to be presented to the operator as a connection problem,
+      // and a multi-line voucher can fail part-way, so say so.
+      const detail = err?.message ? ` ${err.message}` : '';
+      setFormError(
+        `Failed to record dispatch transaction.${detail} ` +
+        `Any lines already saved have been posted — re-check the dispatch before retrying.`
+      );
     }
   };
 
@@ -1221,7 +1237,7 @@ export const CustomerDispatchView: React.FC<CustomerDispatchViewProps> = ({
                         s.itemCode === row.itemCode && 
                         (s.warehouseId === editingDispatch.warehouseId || (s.warehouseName && editingDispatch.warehouseName && s.warehouseName.toLowerCase() === editingDispatch.warehouseName.toLowerCase()))
                       );
-                      const currentAvailable = sourceStock ? getLiveAvailableQty(sourceStock, warehouses) : 0;
+                      const currentAvailable = sourceStock ? (sourceStock.availableQty || 0) : 0;
                       const origItem = editingDispatch.items.find(i => i.itemCode === row.itemCode);
                       const origQty = origItem ? origItem.qty : 0;
                       const totalAvailable = currentAvailable + origQty;

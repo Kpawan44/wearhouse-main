@@ -172,6 +172,8 @@ export interface Inward {
   gst: number;
   remarks: string;
   invoiceUrl?: string; // simulated
+  // See Outward.lineId.
+  lineId?: string;
 }
 
 export interface Outward {
@@ -190,6 +192,9 @@ export interface Outward {
   transportName: string;
   remarks: string;
   invoiceNumber?: string; // Associated invoice number for client dispatch
+  // Distinguishes separate line items that carry the same SKU within one
+  // voucher, so idempotency keys for those lines do not collide.
+  lineId?: string;
 }
 
 export interface Adjustment {
