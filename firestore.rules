@@ -2,7 +2,23 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Authentication and Role helper functions
+    // =========================================================================
+    // IMPORTANT DEPLOYMENT NOTE
+    // -------------------------------------------------------------------------
+    // These rules require every client to hold a real Firebase Auth session.
+    // The app obtains one either via Email/Password sign-in or via the
+    // `authBridge` Cloud Function custom token. A client that is not signed in
+    // can no longer read or write ANY collection.
+    //
+    // Before deploying, confirm:
+    //   1. The Email/Password provider is enabled in the Firebase console, or
+    //      the authBridge function is deployed and reachable at /api/auth/token.
+    //   2. Every operator has a document at /users/{their-auth-uid} with a
+    //      `role` of 'Super Admin', 'Store Operator' or 'Viewer', and
+    //      `status` != 'Disabled'.
+    // =========================================================================
+
+    // ---------------------------------------------------------------- helpers
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -19,54 +35,59 @@ service cloud.firestore {
       return hasUserDoc() && getUserData().status != 'Disabled';
     }
 
+    // Role is read from the user's own profile document. The custom-token
+    // claim is accepted as a fallback so a freshly bridged session still works
+    // before its profile document has replicated.
+    function roleFromClaim() {
+      return isAuthenticated() && 'role' in request.auth.token
+        ? request.auth.token.role
+        : '';
+    }
+
+    function hasRole(roleName) {
+      return (isUserActive() && getUserData().role == roleName) ||
+             (hasUserDoc() == false && roleFromClaim() == roleName);
+    }
+
     function isSuperAdmin() {
-      return isUserActive() && getUserData().role == 'Super Admin';
+      return hasRole('Super Admin');
     }
 
-    function isStoreOperator() {
-      return isUserActive() && getUserData().role == 'Store Operator';
+    // Any signed-in, non-disabled operator may read business data.
+    function canRead() {
+      return isUserActive() || (isAuthenticated() && roleFromClaim() != '');
     }
 
-    function isViewer() {
-      return isUserActive() && getUserData().role == 'Viewer';
-    }
-
-    // Explicit role-based authorization for any stock or inventory modifying write:
-    // Requires an authenticated, active user with an explicit authorized role ('Super Admin' or 'Store Operator')
+    // Only Super Admin and Store Operator may change inventory.
     function canWriteStock() {
-      return isUserActive() && (
-        getUserData().role == 'Super Admin' ||
-        getUserData().role == 'Store Operator'
-      );
+      return hasRole('Super Admin') || hasRole('Store Operator');
     }
 
-    // Helper to check if a document is a Draft (only if status property exists and equals 'Draft')
     function isDraft(data) {
       return ('status' in data && data.status == 'Draft');
     }
 
-    // Helper to validate Transfer document updates (Change #11: Posted number immutability & prevent Posted -> Draft)
+    // Posted document numbers are immutable, and a posted document can never
+    // be pushed back into Draft. Written out per document type rather than with
+    // a dynamic field lookup, to stay on constructs already proven to deploy.
     function isValidTransferUpdate() {
       return (isDraft(resource.data) && isDraft(request.resource.data)) ||
              (!isDraft(resource.data) && !isDraft(request.resource.data) &&
               request.resource.data.transferNumber == resource.data.transferNumber);
     }
 
-    // Helper to validate Outward / Dispatch document updates (Change #11: Posted number immutability & prevent Posted -> Draft)
     function isValidOutwardUpdate() {
       return (isDraft(resource.data) && isDraft(request.resource.data)) ||
              (!isDraft(resource.data) && !isDraft(request.resource.data) &&
               request.resource.data.dispatchNumber == resource.data.dispatchNumber);
     }
 
-    // Helper to validate Inward / GRN document updates (Change #11: Posted number immutability & prevent Posted -> Draft)
     function isValidInwardUpdate() {
       return (isDraft(resource.data) && isDraft(request.resource.data)) ||
              (!isDraft(resource.data) && !isDraft(request.resource.data) &&
               request.resource.data.grnNumber == resource.data.grnNumber);
     }
 
-    // Helper to validate Stock document structure and inventory non-negativity
     function isValidStock(data) {
       return data.itemCode is string && data.itemCode.size() > 0 &&
              data.warehouseId is string && data.warehouseId.size() > 0 &&
@@ -78,49 +99,65 @@ service cloud.firestore {
              data.totalQty == (data.availableQty + data.reservedQty + data.inTransitQty + data.damagedQty);
     }
 
-    // 1. Stock Transfers: Posted transfer numbers are strictly immutable & protected (Change #11)
+    // ------------------------------------------------------------------ users
+    // A user may read and update only their own profile, and may never change
+    // their own role or account status — that is Super Admin territory.
+    // Self-registration is allowed, but only into a non-privileged role.
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isSuperAdmin());
+
+      allow create: if isAuthenticated() && request.auth.uid == userId &&
+                       request.resource.data.role in ['Store Operator', 'Viewer'] &&
+                       request.resource.data.status == 'Active';
+
+      allow update: if isSuperAdmin() ||
+                       (isAuthenticated() && request.auth.uid == userId &&
+                        request.resource.data.role == resource.data.role &&
+                        request.resource.data.status == resource.data.status);
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------------------- documents
     match /transfers/{transferId} {
-      allow read: if true;
+      allow read: if canRead();
       allow create: if canWriteStock();
       allow update: if canWriteStock() && isValidTransferUpdate();
       allow delete: if canWriteStock();
     }
 
-    // 2. Customer Dispatches / Outward: Posted dispatch numbers are strictly immutable & protected (Change #11)
     match /outwards/{outwardId} {
-      allow read: if true;
+      allow read: if canRead();
       allow create: if canWriteStock();
       allow update: if canWriteStock() && isValidOutwardUpdate();
       allow delete: if canWriteStock();
     }
 
-    // 3. Material Inwards / GRN: Posted GRN numbers are strictly immutable & protected (Change #11)
     match /inwards/{inwardId} {
-      allow read: if true;
+      allow read: if canRead();
       allow create: if canWriteStock();
       allow update: if canWriteStock() && isValidInwardUpdate();
       allow delete: if canWriteStock();
     }
 
-    // 4. Audit Logs: Strictly APPEND-ONLY immutable records (Create & Read allowed, Update & Delete disallowed)
+    // Audit logs: append-only, and only by a signed-in operator. Writing a log
+    // entry must never be a way for an anonymous caller to forge history.
     match /auditLogs/{logId} {
-      allow read, create: if true;
+      allow read: if canRead();
+      allow create: if canRead();
       allow update, delete: if false;
     }
 
-    // 5. Stock Movements: Strictly APPEND-ONLY immutable records (Create & Read allowed, Update & Delete disallowed)
+    // Stock ledger: append-only and immutable.
     match /movements/{movementId} {
-      allow read: if true;
+      allow read: if canRead();
       allow create: if canWriteStock();
       allow update, delete: if false;
     }
 
-    // 6. Stocks: Strict authorization & mathematical validation (Change #6 Stock Write Protection)
     match /stocks/{stockId} {
-      allow read: if true;
-      allow create: if canWriteStock() &&
-                       isValidStock(request.resource.data) &&
-                       (stockId == request.resource.data.warehouseId + '_' + request.resource.data.itemCode || stockId.size() > 0);
+      allow read: if canRead();
+      allow create: if canWriteStock() && isValidStock(request.resource.data);
       allow update: if canWriteStock() &&
                        isValidStock(request.resource.data) &&
                        request.resource.data.itemCode == resource.data.itemCode &&
@@ -128,16 +165,71 @@ service cloud.firestore {
       allow delete: if canWriteStock() && resource.data.totalQty == 0;
     }
 
-    // General collections access for local ERP terminal
-    match /{collectionName}/{docId} {
-      allow read, write: if collectionName != 'transfers' &&
-                            collectionName != 'outwards' &&
-                            collectionName != 'inwards' &&
-                            collectionName != 'auditLogs' &&
-                            collectionName != 'movements' &&
-                            collectionName != 'stocks';
+    // Idempotency claims: any operator who can write stock needs to claim and
+    // complete keys, but a completed claim must never be rewritten.
+    match /idempotencyKeys/{keyId} {
+      allow read: if canRead();
+      allow create: if canWriteStock();
+      allow update: if canWriteStock() && resource.data.status != 'completed';
+      allow delete: if isSuperAdmin();
+    }
+
+    // -------------------------------------------------- masters and operations
+    match /products/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /warehouses/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /suppliers/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /customers/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /adjustments/{docId} {
+      allow read: if canRead();
+      allow create: if canWriteStock();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /notifications/{docId} {
+      allow read: if canRead();
+      allow write: if canRead();
+    }
+
+    match /exceptions/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /inventoryExceptions/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /reconciliationReports/{docId} {
+      allow read: if canRead();
+      allow write: if canWriteStock();
+    }
+
+    match /settings/{docId} {
+      allow read: if canRead();
+      allow write: if isSuperAdmin();
+    }
+
+    // Default deny. Any collection not named above is closed; add an explicit
+    // match block for it rather than loosening this.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
-
-

@@ -222,7 +222,7 @@ export default function App() {
       try {
         const localSession = JSON.parse(localSessionStr);
         setCurrentUserName(localSession.name || 'Authorized Operator');
-        setCurrentRole(localSession.role || 'Super Admin');
+        setCurrentRole(localSession.role || 'Viewer');
         setCurrentWarehouseId(localSession.warehouseId || 'WH-MUM');
         setCurrentUserUid(localSession.uid || 'terminal-session');
         setIsLoggedIn(true);
@@ -703,6 +703,37 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  // Appends an offline transaction using a functional state update, so that
+  // several enqueues within one render (a multi-line GRN or dispatch) all
+  // survive instead of overwriting one another.
+  const enqueueOfflineTransaction = useCallback((tx: OfflineTransaction) => {
+    setOfflineQueue(prev => {
+      const next = [...prev, tx];
+      try {
+        localStorage.setItem('stockflow_offline_queue', JSON.stringify(next));
+      } catch (err) {
+        console.warn('Failed to persist offline queue:', err);
+      }
+      return next;
+    });
+  }, []);
+
+  // Removes only the transactions that actually completed, so anything queued
+  // while the sync was running is preserved rather than discarded.
+  const removeSyncedTransactions = useCallback((syncedIds: string[]) => {
+    if (syncedIds.length === 0) return;
+    const syncedSet = new Set(syncedIds);
+    setOfflineQueue(prev => {
+      const next = prev.filter(tx => !syncedSet.has(tx.id));
+      try {
+        localStorage.setItem('stockflow_offline_queue', JSON.stringify(next));
+      } catch (err) {
+        console.warn('Failed to persist offline queue:', err);
+      }
+      return next;
+    });
+  }, []);
+
   // Background / Foreground Sync Loop
   const syncPendingTransactions = useCallback(async () => {
     if (offlineQueue.length === 0 || isSyncing) return;
@@ -710,6 +741,7 @@ export default function App() {
     setSyncError(null);
 
     const queueToProcess = [...offlineQueue];
+    const syncedIds: string[] = [];
     console.log(`Starting background sync of ${queueToProcess.length} pending offline transactions...`);
 
     try {
@@ -717,7 +749,7 @@ export default function App() {
         const { type, payload } = tx;
 
         if (type === 'ADD_INWARD') {
-          const key = IdempotencyKeys.inward(payload.grnNumber, payload.itemCode);
+          const key = IdempotencyKeys.inward(payload.grnNumber, payload.itemCode, payload.lineId);
           await runIdempotent(key, async () => {
             const prod = products.find(p => p.itemCode === payload.itemCode);
             const barcode = prod ? prod.barcode : `BAR-${payload.itemCode}`;
@@ -727,7 +759,7 @@ export default function App() {
         }
 
         else if (type === 'ADD_OUTWARD') {
-          const key = IdempotencyKeys.outward(payload.dispatchNumber, payload.itemCode);
+          const key = IdempotencyKeys.outward(payload.dispatchNumber, payload.itemCode, payload.lineId);
           await runIdempotent(key, async () => {
             const prod = products.find(p => p.itemCode === payload.itemCode);
             const barcode = prod ? prod.barcode : `BAR-${payload.itemCode}`;
@@ -782,7 +814,15 @@ export default function App() {
           await runIdempotent(key, async () => {
             const warehouse = warehouses.find(w => w.code === adj.warehouseId);
             const prod = products.find(p => p.itemCode === adj.itemCode);
-            if (warehouse && prod) {
+            if (!warehouse || !prod) {
+              // Throwing keeps the idempotency claim released and the
+              // transaction queued, instead of marking it done and losing it.
+              throw new Error(
+                `Cannot sync offline stock adjustment for ${adj.itemCode} in ${adj.warehouseId}: ` +
+                `${!warehouse ? 'warehouse' : 'product'} master data is not loaded yet. Will retry.`
+              );
+            }
+            {
               const res = await postStockAdjustmentAtomic(db, {
                 itemCode: adj.itemCode,
                 itemName: prod.name,
@@ -888,18 +928,24 @@ export default function App() {
             }
           });
         }
+
+        // Reaching here means this transaction's handler returned without
+        // throwing, so it is safe to drop it from the pending queue.
+        syncedIds.push(tx.id);
       }
 
-      setOfflineQueue([]);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify([]));
       console.log('Sync of all offline transactions completed successfully!');
     } catch (err: any) {
       console.error('Failed to sync offline queue:', err);
       setSyncError(err.message || 'Firestore Write Blocked');
     } finally {
+      // Drop only what genuinely synced. A failure part-way through leaves the
+      // remaining transactions queued for the next attempt instead of wiping
+      // the whole queue, and transactions added during the sync are kept.
+      removeSyncedTransactions(syncedIds);
       setIsSyncing(false);
     }
-  }, [offlineQueue, isSyncing, db, products, warehouses, currentRole, currentUserName]);
+  }, [offlineQueue, isSyncing, db, products, warehouses, currentRole, currentUserName, removeSyncedTransactions]);
 
   // Synchronize when connection is restored
   useEffect(() => {
@@ -1377,9 +1423,7 @@ export default function App() {
         payload: { restProd, openingStock, openingWarehouseId, product: restProd },
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Product Added (Offline)',
         `SKU ${prod.itemCode}: ${prod.name} created offline (Pending cloud sync).`,
@@ -1447,9 +1491,7 @@ export default function App() {
         payload: wh,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Warehouse Registered (Offline)',
         `Warehouse ${wh.name} (${wh.code}) created offline (Pending cloud sync).`,
@@ -1526,9 +1568,7 @@ export default function App() {
         payload: inward,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Inward GRN Posted (Offline)',
         `GRN ${inward.grnNumber}: Received ${inward.qty} Pcs of ${inward.itemName} at ${inward.warehouseName} (Pending cloud sync).`,
@@ -1540,7 +1580,7 @@ export default function App() {
       return;
     }
 
-    const key = IdempotencyKeys.inward(inward.grnNumber, inward.itemCode);
+    const key = IdempotencyKeys.inward(inward.grnNumber, inward.itemCode, inward.lineId);
     await runIdempotent(key, async () => {
       // Get product barcode
       const prod = products.find(p => p.itemCode === inward.itemCode);
@@ -1581,9 +1621,7 @@ export default function App() {
         payload: outward,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Material Outward Dispatched (Offline)',
         `Dispatch ${outward.dispatchNumber}: Shipped ${outward.qty} Pcs of ${outward.itemName} from ${outward.warehouseName} to customer ${outward.customerName} (Pending cloud sync).`,
@@ -1595,7 +1633,7 @@ export default function App() {
       return;
     }
 
-    const key = IdempotencyKeys.outward(outward.dispatchNumber, outward.itemCode);
+    const key = IdempotencyKeys.outward(outward.dispatchNumber, outward.itemCode, outward.lineId);
     await runIdempotent(key, async () => {
       // Get product barcode
       const prod = products.find(p => p.itemCode === outward.itemCode);
@@ -1699,9 +1737,7 @@ export default function App() {
         payload: tr,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Stock Transfer Requested (Offline)',
         `Transfer ${tr.transferNumber}: Requested ${tr.qty} Pcs of ${tr.itemName} from ${tr.sourceWarehouseName} to ${tr.destWarehouseName} (Pending cloud sync).`,
@@ -1757,9 +1793,7 @@ export default function App() {
         payload: { id, nextStatus, remarks, receiptDetails },
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         `Transfer Status Updated (Offline)`,
         `Transfer request status transitioned to ${nextStatus} (Pending cloud sync).`,
@@ -1885,9 +1919,7 @@ export default function App() {
         payload: adj,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Stock Adjustment Posted (Offline)',
         `Adjustment: ${adj.type} of ${adj.qty} Pcs of SKU ${adj.itemCode} in warehouse ${adj.warehouseId} (Pending cloud sync).`,
@@ -1948,9 +1980,7 @@ export default function App() {
         payload: { adjustmentIdOrRef, reason },
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Stock Adjustment Reversal (Offline)',
         `Reversal of adjustment ${adjustmentIdOrRef} queued (Pending cloud sync).`,
@@ -2022,9 +2052,7 @@ export default function App() {
         payload: sup,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Vendor Registered (Offline)',
         `Supplier ${sup.name} registered offline (Pending cloud sync).`,
@@ -2074,9 +2102,7 @@ export default function App() {
         payload: cust,
         timestamp: Date.now()
       };
-      const updatedQueue = [...offlineQueue, tx];
-      setOfflineQueue(updatedQueue);
-      localStorage.setItem('stockflow_offline_queue', JSON.stringify(updatedQueue));
+      enqueueOfflineTransaction(tx);
       await sendNotification(
         'Customer Profile Registered (Offline)',
         `Account ${cust.name} registered offline (Pending cloud sync).`,
