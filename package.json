@@ -22,7 +22,8 @@
     "server:init-admin": "node server/src/cli-create-user.js",
     "migrate:firebase": "node server/src/migrate-firebase.js",
     "test:e2e": "node server/test/browser.e2e.mjs",
-    "test:workflows": "node server/test/workflows.e2e.mjs"
+    "test:workflows": "node server/test/workflows.e2e.mjs",
+    "test:import": "node server/test/import.e2e.mjs"
   },
   "build": {
     "appId": "com.stockflow.warehouse.erp",

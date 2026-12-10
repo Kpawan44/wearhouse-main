@@ -57,6 +57,7 @@ Full installation, data migration, backups and outside access are covered in
 | `functions/` | Firebase Cloud Functions (cloud setup only) |
 | `firestore.rules` | Firestore security rules (cloud setup only) |
 | `scripts/` | Windows setup scripts: server install, Firebase migration, Cloudflare Tunnel |
+| `templates/` | Excel templates for bulk-importing products and customers |
 
 ## Tests
 
@@ -65,6 +66,7 @@ npm run lint             # typecheck
 npm run server:test      # server API, roles, concurrency, ledger immutability
 npm run test:e2e         # full stack in a real browser
 npm run test:workflows   # real warehouse jobs driven through the UI
+npm run test:import      # bulk Excel import of catalogue and opening stock
 ```
 
 The browser tests need `npm run build:local` first, plus Chrome and

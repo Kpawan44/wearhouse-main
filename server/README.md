@@ -68,6 +68,36 @@ are migrating.
 
 ---
 
+## Starting fresh
+
+If you are not bringing the old data across, there is nothing to migrate — the
+server starts with an empty database and the app no longer seeds demo stock.
+Set it up in this order:
+
+1. **Create your operators.** `npm run server:init-admin`, once per person.
+   Everyone except you should be a Store Operator or Viewer.
+2. **Create your warehouses** in Warehouses Master. Mark your main one as
+   primary. Do this before importing stock, since the import matches the
+   warehouse by code or name.
+3. **Import the product catalogue.** Products Catalog > Import Excel/CSV, using
+   `templates/StockFlow-Product-Import-Template.xlsx`. Fill in Opening
+   Quantity and Store Location to bring your counted stock in at the same time:
+   each one is written with a matching ledger entry, so the books balance from
+   the first day.
+4. **Import your customers** the same way, from
+   `templates/StockFlow-Customer-Import-Template.xlsx`.
+5. **Add your suppliers** in the app — there is no import for those.
+6. **Check it:** `curl http://localhost:4000/api/stock/reconcile` should report
+   no discrepancies.
+
+Two limits of the product import worth knowing: minimum and maximum stock
+levels are not read from the sheet (everything arrives at min 10, max 100), and
+barcodes are generated rather than taken from your sheet. Correct both in the
+app afterwards for the items where they matter.
+
+Once this is done, lock down the old Firebase project — see the warning at the
+end of this section.
+
 ## Bringing your Firebase data across
 
 Run this **before** deploying the tightened `firestore.rules`, from a machine
@@ -108,6 +138,23 @@ curl http://localhost:4000/api/stock/reconcile
 ```
 
 `discrepancies: []` means every balance matches the ledger.
+
+### Close the old cloud database
+
+This matters whether or not you migrate. Until you act, the old Firestore
+project is still readable and writable by anyone who knows the project ID,
+which is in the published source, and it still holds your stock history and
+your operators' old plaintext PINs.
+
+Deploy the tightened rules:
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+If you are abandoning Firebase altogether, go further and delete the data, or
+the whole project, in the Firebase console. An abandoned database nobody is
+watching is worse than a live one.
 
 ---
 
