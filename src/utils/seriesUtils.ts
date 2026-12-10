@@ -1,4 +1,4 @@
-import { doc, writeBatch, Firestore, collection, getDocs } from 'firebase/firestore';
+import { doc, writeBatch, Firestore, collection, getDocs } from '../data/store';
 import { Outward, Transfer, Inward, StockMovement, Product, Warehouse, Supplier, Customer } from '../types';
 
 /**

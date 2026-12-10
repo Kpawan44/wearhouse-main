@@ -1,0 +1,26 @@
+{
+  "name": "stockflow-local-server",
+  "version": "1.0.0",
+  "description": "Offline-first multi-user server for StockFlow ERP. Runs on a warehouse PC and holds the authoritative stock database. No native dependencies: SQLite comes from Node itself, so installing cannot fail on build tools.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "init-admin": "node src/cli-create-user.js",
+    "migrate-firebase": "node src/migrate-firebase.js",
+    "backup": "node src/backup.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "firebase": "^12.15.0"
+  },
+  "private": true
+}

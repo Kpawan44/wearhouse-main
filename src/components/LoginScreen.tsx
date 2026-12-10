@@ -14,8 +14,9 @@ import {
 } from 'lucide-react';
 import { UserRole, Warehouse } from '../types';
 import { auth, db, getDoc } from '../firebase';
+import { isLocalBackend, local } from '../data/store';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithCustomToken } from 'firebase/auth';
-import { doc, setDoc, collection, getDocs } from 'firebase/firestore';
+import { doc, setDoc, collection, getDocs } from '../data/store';
 import stockflowLogo from '../assets/images/stockflow_logo_1783944743908.jpg';
 
 interface LoginScreenProps {
@@ -59,6 +60,47 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [mustChangePin, setMustChangePin] = useState<boolean>(false);
+  const [newPin, setNewPin] = useState<string>('');
+  const [confirmPin, setConfirmPin] = useState<string>('');
+  const [serverUrl, setServerUrlState] = useState<string>(() => local.getServerUrl());
+
+  const localMode = isLocalBackend();
+
+  // A newly created operator must replace the PIN an admin set for them before
+  // they can do anything else.
+  const handleChangePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (newPin !== confirmPin) {
+      setError('The two PINs do not match.');
+      return;
+    }
+    setIsLoading(true);
+    try {
+      await local.changePin(password, newPin);
+      const result = await local.login(username.trim(), newPin);
+      if (onLocalLogin) {
+        onLocalLogin(result.user.name, result.user.role, result.user.warehouseId || selectedWarehouseId);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Could not set the new PIN.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSaveServerUrl = () => {
+    const trimmed = serverUrl.trim();
+    if (!trimmed) {
+      setError('Enter the warehouse server address, for example http://192.168.1.50:4000');
+      return;
+    }
+    local.setServerUrl(trimmed);
+    setServerUrlState(local.getServerUrl());
+    setError('');
+    setNetworkNotice(`Server address saved: ${local.getServerUrl()}`);
+  };
 
   // Normalize username or email into standard RFC email for Firebase Auth
   const normalizeEmail = (input: string): string => {
@@ -109,6 +151,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
     }
 
     try {
+      // Local warehouse server: credentials are verified by the server, which
+      // returns a session token. No Firebase involved.
+      if (isLocalBackend()) {
+        if (!local.getServerUrl()) {
+          setError('No warehouse server address is set on this device. Enter it below and try again.');
+          setIsLoading(false);
+          return;
+        }
+        try {
+          const result = await local.login(username.trim(), password);
+          if (result.user.mustChangePin) {
+            setError('');
+            setMustChangePin(true);
+            setIsLoading(false);
+            return;
+          }
+          if (onLocalLogin) {
+            onLocalLogin(result.user.name, result.user.role, result.user.warehouseId || selectedWarehouseId);
+          }
+          return;
+        } catch (serverErr: any) {
+          setError(serverErr?.message || 'Could not sign in to the warehouse server.');
+          setIsLoading(false);
+          return;
+        }
+      }
+
       const roleToAssign: UserRole = selectedRole === 'Super Admin' 
         ? 'Store Operator' 
         : selectedRole;
@@ -386,6 +455,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
               </div>
               <button
                 type="button"
+                hidden={localMode}
+                style={localMode ? { display: 'none' } : undefined}
                 onClick={() => {
                   setIsSignUp(!isSignUp);
                   setError('');
@@ -517,9 +588,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
 
             {/* Submit Button */}
             <div className="pt-2 space-y-2">
+              {localMode && mustChangePin && (
+                <div className="bg-amber-950/20 border border-amber-800/50 rounded-lg p-3 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-amber-200 leading-relaxed">
+                      This account is using a PIN set by an administrator. Choose your own PIN to continue.
+                    </p>
+                  </div>
+                  <input
+                    type="password"
+                    value={newPin}
+                    onChange={e => setNewPin(e.target.value)}
+                    placeholder="New PIN (at least 6 characters)"
+                    autoComplete="new-password"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={confirmPin}
+                    onChange={e => setConfirmPin(e.target.value)}
+                    placeholder="Confirm new PIN"
+                    autoComplete="new-password"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-100 focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleChangePin}
+                    disabled={isLoading || !newPin || !confirmPin}
+                    className="w-full bg-amber-600 hover:bg-amber-700 disabled:bg-amber-900/40 disabled:text-amber-300 text-white font-bold py-2 rounded-lg text-xs cursor-pointer transition-all"
+                  >
+                    Set my PIN and sign in
+                  </button>
+                </div>
+              )}
+
               <button
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || mustChangePin}
                 className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-800/50 disabled:text-indigo-300 text-white font-bold py-2.5 rounded-lg text-xs flex items-center justify-center gap-2 cursor-pointer transition-all shadow-lg shadow-indigo-600/15"
               >
                 {isLoading ? (
@@ -535,6 +641,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ warehouses, authErrorM
                 )}
               </button>
 
+              {localMode && (
+                <div className="mt-1 pt-3 border-t border-slate-800/80">
+                  <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                    Warehouse server
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={serverUrl}
+                      onChange={e => setServerUrlState(e.target.value)}
+                      placeholder="http://192.168.1.50:4000"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      className="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-[11px] text-slate-300 focus:ring-1 focus:ring-indigo-500 focus:outline-none font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveServerUrl}
+                      className="text-[11px] font-bold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 rounded-lg cursor-pointer transition-colors shrink-0"
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <p className="text-[9px] text-slate-600 mt-1.5 leading-relaxed">
+                    The address of the warehouse PC running the StockFlow server. Only needs setting once per device.
+                  </p>
+                </div>
+              )}
             </div>
           </form>
         </div>

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
+    "build:local": "vite build --mode localserver",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
@@ -13,7 +14,16 @@
     "build:exe": "vite build && electron-builder --win",
     "build:unpacked": "vite build && electron-builder --win --dir",
     "android:sync": "vite build && npx cap sync android",
-    "android:open": "npx cap open android"
+    "android:open": "npx cap open android",
+    "server": "node server/src/index.js",
+    "server:install": "npm --prefix server install",
+    "server:test": "npm --prefix server test",
+    "server:backup": "node server/src/backup.js",
+    "server:init-admin": "node server/src/cli-create-user.js",
+    "migrate:firebase": "node server/src/migrate-firebase.js",
+    "test:e2e": "node server/test/browser.e2e.mjs",
+    "test:workflows": "node server/test/workflows.e2e.mjs",
+    "test:import": "node server/test/import.e2e.mjs"
   },
   "build": {
     "appId": "com.stockflow.warehouse.erp",

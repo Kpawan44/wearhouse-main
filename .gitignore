@@ -6,3 +6,10 @@ dist_electron/
 .env.local
 .DS_Store
 Thumbs.db
+
+# Local server runtime data (never commit a live warehouse database)
+server/data/
+server/backups/
+*.db
+*.db-wal
+*.db-shm

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Save, RefreshCw, KeyRound, CheckCircle2, AlertTriangle, Users, Trash2, Mail, Building, Search, UserCheck, Sun, Moon, Edit, Check, X, Phone, Smartphone } from 'lucide-react';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, setDoc } from '../../data/store';
 import { db, getDoc } from '../../firebase';
 import { UserRole, User, Warehouse } from '../../types';
 import { ThemeToggle } from '../ThemeToggle';
