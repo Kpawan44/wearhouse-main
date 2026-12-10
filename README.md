@@ -27,6 +27,8 @@ npm run build:local    # local warehouse server
 
 ## Quick start
 
+Needs [Node.js 22.5 or newer](https://nodejs.org).
+
 ```bash
 npm install
 npm run dev            # http://localhost:3000

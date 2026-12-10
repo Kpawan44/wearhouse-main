@@ -73,9 +73,14 @@ if (-not $node) {
     exit 1
 }
 $nodeVersion = (& node --version)
-$majorVersion = [int]($nodeVersion.TrimStart('v').Split('.')[0])
-if ($majorVersion -lt 20) {
-    Write-Host "Node.js $nodeVersion is too old; version 20 or newer is required." -ForegroundColor Red
+$parts = $nodeVersion.TrimStart('v').Split('.')
+$majorVersion = [int]$parts[0]
+$minorVersion = [int]$parts[1]
+# 22.5 is where Node gained built-in SQLite, which this server uses instead of
+# a native addon.
+if ($majorVersion -lt 22 -or ($majorVersion -eq 22 -and $minorVersion -lt 5)) {
+    Write-Host "Node.js $nodeVersion is too old; 22.5 or newer is required." -ForegroundColor Red
+    Write-Host "Install the current LTS build from https://nodejs.org and run this again."
     exit 1
 }
 Write-Ok "Node.js $nodeVersion at $($node.Source)"

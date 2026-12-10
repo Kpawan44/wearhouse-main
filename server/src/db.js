@@ -10,7 +10,7 @@
  * same SKU at the same instant cannot interleave and oversell.
  */
 
-import Database from 'better-sqlite3';
+import Database from './sqlite.js';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

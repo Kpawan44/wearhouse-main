@@ -26,7 +26,11 @@ warehouse keeps working whether or not that tunnel is up.
 
 ## Installing on the warehouse PC
 
-You need [Node.js 20 or newer](https://nodejs.org) (take the LTS build).
+You need [Node.js 22.5 or newer](https://nodejs.org) — take the LTS build.
+
+There is nothing else to install. The server has no native dependencies:
+SQLite comes from Node itself, so `npm install` cannot fail for want of build
+tools, and there are no package install scripts to approve.
 
 Open PowerShell **as administrator** in the project folder and run:
 

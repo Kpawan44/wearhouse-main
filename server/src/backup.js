@@ -16,7 +16,7 @@
  * can pick them up.
  */
 
-import Database from 'better-sqlite3';
+import Database from './sqlite.js';
 import { mkdirSync, readdirSync, statSync, unlinkSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
