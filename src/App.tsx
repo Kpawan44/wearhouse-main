@@ -11,9 +11,10 @@ import {
   where,
   deleteDoc,
   writeBatch
-} from 'firebase/firestore';
+} from './data/store';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { db, auth, getDoc, getDocs } from './firebase';
+import { isLocalBackend, local } from './data/store';
 import {
   UserRole,
   User,
@@ -216,6 +217,54 @@ export default function App() {
 
   // Authenticate session reactivity
   useEffect(() => {
+    // On the local-server backend there is no Firebase Auth. The session is a
+    // bearer token held by this device; it is re-verified against the server on
+    // every start so a revoked or disabled operator cannot keep working from a
+    // stale token.
+    if (isLocalBackend()) {
+      const stored = local.getStoredUser();
+      if (!stored || !local.getToken()) {
+        setIsLoggedIn(false);
+        setIsLoadingAuth(false);
+        return;
+      }
+
+      // Show the cached session immediately so the terminal is usable offline,
+      // then confirm it with the server when it can be reached.
+      setCurrentUserName(stored.name || 'Authorized Operator');
+      setCurrentRole(stored.role || 'Viewer');
+      setCurrentWarehouseId(stored.warehouseId || 'WH-MUM');
+      setCurrentUserUid(stored.uid || '');
+      setIsLoggedIn(true);
+      setIsLoadingAuth(false);
+
+      local.connectRealtime();
+
+      local
+        .request<{ user: any }>('/api/auth/me')
+        .then(res => {
+          if (!res?.user) return;
+          setCurrentUserName(res.user.name);
+          setCurrentRole(res.user.role);
+          setCurrentWarehouseId(res.user.warehouseId || 'WH-MUM');
+          setCurrentUserUid(res.user.uid);
+          local.setStoredUser(res.user);
+          if (!local.isHydrated()) {
+            local.hydrate().catch(err => console.error('Initial sync failed:', err));
+          }
+        })
+        .catch(err => {
+          // A refused session means signed out. A server we simply cannot reach
+          // means carry on offline with the cached session.
+          if (err?.status === 401) {
+            setIsLoggedIn(false);
+            setAuthErrorMessage('Your session has expired. Please sign in again.');
+          }
+        });
+
+      return;
+    }
+
     // 1. Immediately check if we have an active local session fallback
     const localSessionStr = sessionStorage.getItem('stockflow_local_session');
     if (localSessionStr) {
@@ -330,6 +379,14 @@ export default function App() {
   const handleLogout = async () => {
     logAudit('User Terminal Logout', 'Access Gatekeeper', `Logged out from Warehouse Terminal ${currentWarehouseId}`);
     sessionStorage.removeItem('stockflow_local_session');
+
+    if (isLocalBackend()) {
+      setIsLoggedIn(false);
+      setCurrentUserUid('');
+      await local.logout();
+      return;
+    }
+
     setIsLoggedIn(false);
     setCurrentUserUid('');
     try {

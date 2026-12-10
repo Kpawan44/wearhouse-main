@@ -1,6 +1,21 @@
-import { doc, setDoc, runTransaction } from 'firebase/firestore';
+import { doc, setDoc, runTransaction, isLocalBackend } from '../data/store';
 import { db, getDoc as getDocWithTimeout } from '../firebase';
 import { IdempotencyRecord } from '../types';
+
+/**
+ * The key of the operation currently executing, for the local backend.
+ *
+ * runIdempotent sets this synchronously and the server-backed stock helpers
+ * read it synchronously at entry, before any await, so there is no window in
+ * which two operations could see each other's key. It is only a convenience:
+ * the server also derives a key from the document's own identity, so replay
+ * protection does not depend on this being threaded correctly.
+ */
+let activeKey: string | null = null;
+
+export function peekActiveIdempotencyKey(): string | null {
+  return activeKey;
+}
 
 /**
  * Stockflow Apex - Server-Side Persistent Idempotency Service
@@ -362,10 +377,33 @@ export async function runIdempotent<T>(
     return (cached?.result ?? undefined) as T;
   }
 
-  // 3. Create and track execution promise with server-side atomic claim
+  // 3. On the local backend the warehouse server enforces exactly-once with a
+  // UNIQUE key in its own database, inside the same transaction as the stock
+  // change. Claiming a key from the client as well would add a second round
+  // trip and a second thing to get wrong, so the client only deduplicates
+  // in-flight calls and remembers what completed.
+  if (isLocalBackend()) {
+    const localPromise = (async () => {
+      const previousKey = activeKey;
+      activeKey = key;
+      try {
+        const result = await operation();
+        completedTransactions.set(key, { timestamp: Date.now(), result });
+        savePersistedKey(key);
+        return result;
+      } finally {
+        activeKey = previousKey;
+        inFlightPromises.delete(key);
+      }
+    })();
+    inFlightPromises.set(key, localPromise);
+    return localPromise;
+  }
+
+  // 4. Create and track execution promise with server-side atomic claim
   const promise = (async () => {
     try {
-      // 4. Atomically claim the idempotency key in Firestore
+      // 5. Atomically claim the idempotency key in Firestore
       const claim = await claimIdempotencyKey(key, options.leaseTimeoutMs);
 
       if (!claim.acquired) {

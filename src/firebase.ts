@@ -28,34 +28,76 @@ const firebaseConfig = {
   projectNumber: "193425637256"
 };
 
-// Initialize Firebase App
-const app = initializeApp(firebaseConfig);
-
-// Initialize Firestore with default database, multi-tab persistent cache, and auto-detect long polling
-let db: any;
-try {
-  db = initializeFirestore(app, {
-    experimentalAutoDetectLongPolling: true,
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  });
-} catch (cacheError) {
-  console.warn("Firestore persistent cache is not supported or was blocked by browser privacy settings. Falling back to memory cache.");
+/**
+ * Whether this build talks to the local warehouse server instead of Firebase.
+ *
+ * Checked here, not imported from ./data/store, to keep this module free of
+ * any dependency that could re-enter it during initialisation.
+ */
+function usingLocalBackend(): boolean {
   try {
-    db = initializeFirestore(app, {
-      experimentalAutoDetectLongPolling: true
-    });
-  } catch (secondError) {
-    db = getFirestore(app);
+    const override = localStorage.getItem('stockflow_backend');
+    if (override === 'local') return true;
+    if (override === 'firebase') return false;
+  } catch {
+    /* storage unavailable */
   }
+  return (import.meta as any).env?.VITE_BACKEND === 'local';
 }
 
-// Initialize Firebase Auth
-const auth = getAuth(app);
+const LOCAL_BACKEND = usingLocalBackend();
+
+/**
+ * Firebase is initialised only when it is actually the backend.
+ *
+ * This matters for a warehouse PC with no internet: initialising Firestore
+ * starts a connection that retries indefinitely, filling the console with
+ * errors and burning CPU and battery on every terminal, forever, for a backend
+ * the app is not even using.
+ */
+let app: any = null;
+let db: any = null;
+let auth: any = null;
+
+if (!LOCAL_BACKEND) {
+  app = initializeApp(firebaseConfig);
+
+  try {
+    db = initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      })
+    });
+  } catch (cacheError) {
+    console.warn("Firestore persistent cache is not supported or was blocked by browser privacy settings. Falling back to memory cache.");
+    try {
+      db = initializeFirestore(app, {
+        experimentalAutoDetectLongPolling: true
+      });
+    } catch (secondError) {
+      db = getFirestore(app);
+    }
+  }
+
+  auth = getAuth(app);
+} else {
+  // A marker object: on the local backend every data call goes through
+  // src/data/store.ts, which ignores this handle entirely. It exists so the
+  // many `db` arguments threaded through the app stay valid.
+  db = { __localBackend: true };
+  auth = {
+    get currentUser() {
+      return null;
+    }
+  };
+}
 
 // Helper to get doc with timeout, falling back to cache
 export async function getDocWithTimeout(docRef: any, timeoutMs: number = 8000): Promise<DocumentSnapshot<DocumentData, DocumentData>> {
+  if (LOCAL_BACKEND) {
+    throw new Error('getDocWithTimeout is a Firestore helper and is not used on the local backend.');
+  }
   try {
     const cached = await getDocFromCache(docRef);
     if (cached && cached.exists()) {
@@ -119,6 +161,10 @@ export { getDocWithTimeout as getDoc, getDocsWithTimeout as getDocs };
 
 // Auto-seeding helper to ensure the app has realistic data out-of-the-box
 export async function seedDatabaseIfEmpty() {
+  // On the local backend the server's own database is seeded by the migration
+  // script or by the admin, so there is nothing to do here.
+  if (LOCAL_BACKEND) return;
+
   try {
     // Check if warehouses exist in cache or server
     let warehousesSnap: QuerySnapshot<DocumentData, DocumentData> | null = null;
@@ -324,5 +370,5 @@ export async function seedDatabaseIfEmpty() {
   }
 }
 
-export { db, auth };
+export { db, auth, LOCAL_BACKEND };
 export default app;

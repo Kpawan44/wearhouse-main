@@ -5,7 +5,7 @@
   setDoc, 
   updateDoc, 
   getDocs 
-} from 'firebase/firestore';
+} from '../data/store';
 import { 
   Product, 
   Warehouse, 

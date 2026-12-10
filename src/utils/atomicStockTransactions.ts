@@ -19,8 +19,10 @@ import {
   where,
   getDocs,
   getDoc
-} from 'firebase/firestore';
+} from '../data/store';
 import { Inward, Outward, Transfer, StockMovement, Stock, Product, UserRole } from '../types';
+import { isLocalBackend } from '../data/store';
+import * as serverOps from './serverStockOps';
 
 /**
  * Standard deterministic stock document ID format.
@@ -219,6 +221,9 @@ export async function postInwardAtomic(
   user?: string
 ): Promise<{ inwardId: string; movementId: string; stockDocId: string }> {
   assertCanWriteStock(role, 'post Inward GRN documents');
+
+  if (isLocalBackend()) return serverOps.postInward(inward, barcode, (inward as any).idempotencyKey);
+
   const inwardDocRef = doc(collection(db, 'inwards'));
   const stockDocRef = await findStockDocRef(db, inward.warehouseId, inward.itemCode, inward.warehouseName);
   const stockDocId = stockDocRef.id;
@@ -287,6 +292,9 @@ export async function postOutwardAtomic(
   user?: string
 ): Promise<{ outwardId: string; movementId: string; stockDocId: string }> {
   assertCanWriteStock(role, 'post Outward Customer Dispatches');
+
+  if (isLocalBackend()) return serverOps.postOutward(outward, barcode, (outward as any).idempotencyKey);
+
   const outwardDocRef = doc(collection(db, 'outwards'));
   const stockDocRef = await findStockDocRef(db, outward.warehouseId, outward.itemCode, outward.warehouseName);
   const stockDocId = stockDocRef.id;
@@ -364,6 +372,17 @@ export async function updateTransferStatusAtomic(
 ): Promise<{ success: boolean; oldStatus: string; nextStatus: string }> {
   const { id, nextStatus, user, currentRole, remarks, receiptDetails, productBarcodes = {} } = params;
   assertCanWriteStock(currentRole, 'update Transfer status');
+
+  if (isLocalBackend()) {
+    return serverOps.updateTransferStatus({
+      id: params.id,
+      nextStatus: params.nextStatus as string,
+      remarks: params.remarks,
+      receiptDetails: params.receiptDetails,
+      productBarcodes: params.productBarcodes
+    }) as any;
+  }
+
   const transferDocRef = doc(db, 'transfers', id);
 
   return await runTransaction(db, async (transaction) => {
@@ -638,6 +657,13 @@ export async function undoTransferAtomic(
 ): Promise<{ success: boolean; transferNumber: string }> {
   const { transferId, targetStatus, user, role, productBarcodes = {} } = params;
   assertSuperAdmin(role, 'undo or revert Transfer orders');
+
+  if (isLocalBackend()) {
+    return serverOps.undoTransfer({
+      transferId, targetStatus, productBarcodes
+    });
+  }
+
   const transferDocRef = doc(db, 'transfers', transferId);
   const transferSnapBefore = await getDoc(transferDocRef);
   if (!transferSnapBefore.exists()) {
@@ -859,6 +885,9 @@ export async function postStockAdjustmentAtomic(
   }
 ): Promise<{ movementId: string; overrideDocNo: string; stockDocId: string }> {
   assertSuperAdmin(adj.role, 'execute manual stock level overrides');
+
+  if (isLocalBackend()) return serverOps.postAdjustment(adj as any);
+
   const stockDocRef = await findStockDocRef(db, adj.warehouseId, adj.itemCode, adj.warehouseName);
   const stockDocId = stockDocRef.id;
   const movementDocRef = doc(collection(db, 'movements'));
@@ -974,6 +1003,11 @@ export async function revertStockAdjustmentAtomic(
 ): Promise<{ reversalMovementId: string; revRef: string }> {
   const { originalMovementId, reason, user, role, productBarcodes = {} } = params;
   assertSuperAdmin(role, 'revert manual stock level overrides');
+
+  if (isLocalBackend()) {
+    return serverOps.reverseMovement({ movementId: originalMovementId, reason });
+  }
+
   const origMvtRef = doc(db, 'movements', originalMovementId);
   const origMvtSnap = await getDoc(origMvtRef);
   if (!origMvtSnap.exists()) {
@@ -1100,6 +1134,13 @@ export async function addProductWithInitialStockAtomic(
 ): Promise<{ productId: string; stockDocId?: string; movementId?: string }> {
   const { product, openingStock, openingWarehouseId, warehouseName, user, role } = params;
   assertCanWriteStock(role, 'initialize product opening stock');
+
+  if (isLocalBackend()) {
+    return serverOps.addProductWithInitialStock({
+      product, openingStock, openingWarehouseId, warehouseName
+    });
+  }
+
   const productDocRef = doc(collection(db, 'products'));
 
   const hasOpeningStock = !!(openingStock && openingStock > 0 && openingWarehouseId);
@@ -1184,6 +1225,9 @@ export async function deleteInwardAtomic(
   productBarcodes: Record<string, string> = {}
 ): Promise<{ success: boolean; grnNumber: string }> {
   assertSuperAdmin(role, 'delete Inward GRN records');
+
+  if (isLocalBackend()) return serverOps.deleteInward(inwardId);
+
   const inwardDocRef = doc(db, 'inwards', inwardId);
   const inwardSnap = await getDoc(inwardDocRef);
   if (!inwardSnap.exists()) {
@@ -1248,6 +1292,9 @@ export async function deleteOutwardAtomic(
   productBarcodes: Record<string, string> = {}
 ): Promise<{ success: boolean; dispatchNumber: string }> {
   assertSuperAdmin(role, 'delete Outward Dispatch records');
+
+  if (isLocalBackend()) return serverOps.deleteOutward(outwardId);
+
   const outwardDocRef = doc(db, 'outwards', outwardId);
   const outwardSnap = await getDoc(outwardDocRef);
   if (!outwardSnap.exists()) {
@@ -1332,6 +1379,13 @@ export async function editOutwardGroupAtomic(
 ): Promise<{ success: boolean; dispatchNumber: string; updatedItemCount: number }> {
   const { dispatchNumber, updatedVoucher, updatedItems, role, user = 'Super Admin', productBarcodes = {} } = params;
   assertCanWriteStock(role, 'edit Outward Customer Dispatches');
+
+  if (isLocalBackend()) {
+    return serverOps.editOutwardGroup({
+      dispatchNumber, updatedVoucher, updatedItems, productBarcodes
+    });
+  }
+
 
   if (!updatedItems || updatedItems.length === 0) {
     throw new Error('Customer dispatch voucher must contain at least one line item.');
@@ -1529,6 +1583,9 @@ export async function deleteOutwardGroupAtomic(
 ): Promise<{ success: boolean; dispatchNumber: string; deletedCount: number }> {
   assertCanWriteStock(role, 'delete Outward Customer Dispatch orders');
 
+  if (isLocalBackend()) return serverOps.deleteOutwardGroup(dispatchNumber, productBarcodes);
+
+
   const outwardsQuery = query(collection(db, 'outwards'), where('dispatchNumber', '==', dispatchNumber));
   const existingOutwardsSnap = await getDocs(outwardsQuery);
   if (existingOutwardsSnap.empty) {
@@ -1636,6 +1693,9 @@ export async function deleteTransferAtomic(
   productBarcodes: Record<string, string> = {}
 ): Promise<{ success: boolean; transferNumber: string }> {
   assertSuperAdmin(role, 'delete Transfer requests');
+
+  if (isLocalBackend()) return serverOps.deleteTransfer(transferId, productBarcodes);
+
   const transferDocRef = doc(db, 'transfers', transferId);
   const transferSnapBefore = await getDoc(transferDocRef);
   if (!transferSnapBefore.exists()) {
@@ -1836,6 +1896,14 @@ export async function reverseMovementAtomic(
 ): Promise<{ reversalMovementId: string; revRef: string }> {
   const { movementId, customReason, user, role, productBarcodes = {} } = params;
   assertSuperAdmin(role, 'reverse ledger movements');
+
+  if (isLocalBackend()) {
+    return serverOps.reverseMovement({
+      movementId: params.movementId,
+      reason: params.customReason
+    });
+  }
+
   const mvtRef = doc(db, 'movements', movementId);
   const mvtSnapBefore = await getDoc(mvtRef);
   if (!mvtSnapBefore.exists()) {

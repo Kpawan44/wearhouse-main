@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The warehouse server is reached over the local network by IP address
+  (for example http://192.168.1.50:4000). Android blocks cleartext HTTP by
+  default from API 28 onwards, which would make the server unreachable from
+  the app with no obvious error.
+
+  A LAN server has no public DNS name and so cannot present a trusted TLS
+  certificate, which is why cleartext is permitted here rather than switching
+  the server to HTTPS. The traffic never leaves the warehouse network.
+
+  Access from outside the factory does NOT rely on this: that goes through the
+  Cloudflare Tunnel over HTTPS, which is unaffected by this file.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
