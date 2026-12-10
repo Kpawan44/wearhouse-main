@@ -56,7 +56,7 @@ Full installation, data migration, backups and outside access are covered in
 | `android/` | Capacitor Android project |
 | `functions/` | Firebase Cloud Functions (cloud setup only) |
 | `firestore.rules` | Firestore security rules (cloud setup only) |
-| `scripts/` | Windows installer for the local server |
+| `scripts/` | Windows setup scripts: server install, Firebase migration, Cloudflare Tunnel |
 
 ## Tests
 

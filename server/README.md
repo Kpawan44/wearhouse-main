@@ -72,7 +72,17 @@ are migrating.
 ## Bringing your Firebase data across
 
 Run this **before** deploying the tightened `firestore.rules`, from a machine
-with internet access:
+with internet access. One guided command does the whole sequence — dependency
+install, dry run, your go-ahead, the import, and a reconciliation check:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\migrate-from-firebase.ps1
+```
+
+It backs up any existing local database first, and stops rather than importing
+if the dry run looks wrong.
+
+The underlying steps, if you would rather run them yourself:
 
 ```bash
 npm --prefix server install --include=dev     # the Firebase SDK, for reading
@@ -146,6 +156,21 @@ with no fixed IP, no port forwarding, no router changes and no monthly cost. It
 makes an outbound connection from the warehouse PC, so nothing has to be opened
 to the internet.
 
+One guided command sets it all up — tunnel, DNS, config, service, and the
+server's allowed-origins setting:
+
+```powershell
+winget install --id Cloudflare.cloudflared
+powershell -ExecutionPolicy Bypass -File scripts\setup-cloudflare-tunnel.ps1 -Hostname stock.growupsocials.in
+```
+
+It pauses once so you can authorise the machine in a browser, verifies the
+hostname from the outside when it is done, and finishes by walking you through
+the Access step below.
+
+<details>
+<summary>The manual steps, if you prefer</summary>
+
 1. Install `cloudflared` on the warehouse PC:
    <https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/>
 
@@ -177,6 +202,14 @@ to the internet.
 
 `https://stock.growupsocials.in` now reaches the warehouse server, with HTTPS
 handled by Cloudflare.
+
+Note that the Windows service runs as SYSTEM, which has its own profile
+directory: `config.yml` and the tunnel credentials have to exist under
+`C:\Windows\System32\config\systemprofile\.cloudflared\` as well as under
+your own profile. A service that starts and then cannot find its tunnel is
+almost always this. The script handles both locations.
+
+</details>
 
 ### Before you expose it
 
