@@ -44,8 +44,7 @@ local network only, and registers two scheduled tasks:
 Then create the first administrator:
 
 ```powershell
-cd server
-npm run init-admin
+npm run server:init-admin
 ```
 
 The script prints the addresses terminals should use, for example
@@ -254,7 +253,7 @@ start the task again.
 |---|---|
 | Is it running? | `curl http://localhost:4000/api/health` |
 | Do the books agree? | `curl http://localhost:4000/api/stock/reconcile` |
-| Add an operator | `cd server; npm run init-admin` |
+| Add an operator | `npm run server:init-admin` |
 | Back up now | `npm run server:backup` |
 | Restart it | `Restart-ScheduledTask -TaskName "StockFlow Server"` |
 | Run the tests | `npm run server:test` |

@@ -162,7 +162,7 @@ Write-Host ""
 Write-Warn "If one-time PINs were printed above, copy them now — they are not stored"
 Write-Warn "anywhere and cannot be shown again. Each operator changes theirs at first"
 Write-Warn "sign-in. You can always issue a new one from the server with:"
-Write-Warn "  cd server; npm run init-admin"
+Write-Warn "  npm run server:init-admin"
 
 # --------------------------------------------------------------- verification
 

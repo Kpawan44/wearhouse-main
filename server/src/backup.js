@@ -18,7 +18,12 @@
 
 import Database from 'better-sqlite3';
 import { mkdirSync, readdirSync, statSync, unlinkSync, existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Same reasoning as db.js: anchored to the server folder so that the backup
+// always finds the database the server is actually using.
+const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -27,9 +32,9 @@ function arg(name, fallback) {
 
 const dbPath = process.env.STOCKFLOW_DB
   ? resolve(process.env.STOCKFLOW_DB)
-  : resolve(process.cwd(), 'data', 'stockflow.db');
+  : resolve(SERVER_DIR, 'data', 'stockflow.db');
 
-const outDir = resolve(arg('--out', process.env.STOCKFLOW_BACKUP_DIR || resolve(process.cwd(), 'backups')));
+const outDir = resolve(arg('--out', process.env.STOCKFLOW_BACKUP_DIR || resolve(SERVER_DIR, 'backups')));
 const keep = Number(arg('--keep', process.env.STOCKFLOW_BACKUP_KEEP || 30));
 
 if (!existsSync(dbPath)) {

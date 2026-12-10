@@ -13,10 +13,20 @@
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Anchored to the server folder rather than the working directory.
+ *
+ * Resolving against process.cwd() meant `npm run server` from the repo root
+ * and `npm run init-admin` from server/ opened two different database files —
+ * you would create an operator and then be told the account does not exist.
+ */
 const DEFAULT_DB_PATH = process.env.STOCKFLOW_DB
   ? resolve(process.env.STOCKFLOW_DB)
-  : resolve(process.cwd(), 'data', 'stockflow.db');
+  : resolve(SERVER_DIR, 'data', 'stockflow.db');
 
 /** Collections stored as JSON documents rather than typed columns. */
 export const DOC_COLLECTIONS = new Set([

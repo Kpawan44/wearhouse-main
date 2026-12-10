@@ -38,7 +38,7 @@ For the local server:
 npm --prefix server install
 npm run build:local
 npm run server              # http://localhost:4000
-cd server && npm run init-admin
+npm run server:init-admin
 ```
 
 Full installation, data migration, backups and outside access are covered in

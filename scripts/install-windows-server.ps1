@@ -224,8 +224,7 @@ if ($healthy) {
         $health = Invoke-RestMethod -Uri "http://localhost:$Port/api/health" -TimeoutSec 3
         if ($health.users -eq 0) {
             Write-Host " NEXT STEP - create the first administrator account:" -ForegroundColor Yellow
-            Write-Host "     cd server" -ForegroundColor White
-            Write-Host "     npm run init-admin" -ForegroundColor White
+            Write-Host "     npm run server:init-admin" -ForegroundColor White
             Write-Host ""
         }
     } catch { }
