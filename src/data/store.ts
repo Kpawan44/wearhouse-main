@@ -28,6 +28,14 @@ import {
 } from 'firebase/firestore';
 
 import * as local from './localClient';
+import {
+  docSnapshot,
+  querySnapshot,
+  matches,
+  resolveQuery,
+  getDocLocal,
+  getDocsLocal
+} from './localReads';
 
 export type Backend = 'firebase' | 'local';
 
@@ -79,28 +87,6 @@ function randomId() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/* ------------------------------------------------------------ snapshot shapes */
-
-function docSnapshot(id: string, data: any | null) {
-  return {
-    id,
-    exists: () => data !== null && data !== undefined,
-    data: () => (data === null || data === undefined ? undefined : data),
-    get: (field: string) => (data ? data[field] : undefined),
-    ref: { id }
-  };
-}
-
-function querySnapshot(docs: any[]) {
-  const snapshots = docs.map(d => docSnapshot(d.id, d));
-  return {
-    docs: snapshots,
-    size: snapshots.length,
-    empty: snapshots.length === 0,
-    forEach: (cb: (snap: any) => void) => snapshots.forEach(cb)
-  };
-}
-
 /* --------------------------------------------------------------- local layer */
 
 function localCollection(_db: any, path: string, ...rest: string[]): AnyRef {
@@ -142,38 +128,6 @@ function localWhere(field: string, op: string, value: any) {
   return { __constraint: 'where', field, op, value };
 }
 
-function matches(doc: any, filters: Array<{ field: string; op: string; value: any }>) {
-  return filters.every(f => {
-    const actual = doc?.[f.field];
-    switch (f.op) {
-      case '==':
-        return actual === f.value;
-      case '!=':
-        return actual !== f.value;
-      case '>':
-        return actual > f.value;
-      case '>=':
-        return actual >= f.value;
-      case '<':
-        return actual < f.value;
-      case '<=':
-        return actual <= f.value;
-      case 'in':
-        return Array.isArray(f.value) && f.value.includes(actual);
-      case 'array-contains':
-        return Array.isArray(actual) && actual.includes(f.value);
-      default:
-        throw new Error(`Unsupported filter operator "${f.op}".`);
-    }
-  });
-}
-
-function resolveQuery(ref: AnyRef): { path: string; filters: any[] } {
-  if (ref.__kind === 'query') return { path: ref.path, filters: ref.filters };
-  if (ref.__kind === 'collection') return { path: ref.path, filters: [] };
-  throw new Error('Expected a collection or query reference.');
-}
-
 function localOnSnapshot(ref: AnyRef, onNext: any, onError?: any): () => void {
   // Firestore delivers the current value immediately; so do we, which is what
   // lets a terminal with no network render from its cached mirror at startup.
@@ -201,28 +155,7 @@ function localOnSnapshot(ref: AnyRef, onNext: any, onError?: any): () => void {
   return unsubscribe;
 }
 
-async function localGetDocs(ref: AnyRef) {
-  const { path, filters } = resolveQuery(ref);
-  // Served from the mirror: correct while online because the WebSocket keeps it
-  // current, and still useful offline.
-  const docs = local.listCollection(path).filter(d => matches(d, filters));
-  return querySnapshot(docs);
-}
 
-async function localGetDoc(ref: AnyRef) {
-  const cached = local.readDoc(ref.collection, ref.id);
-  if (cached) return docSnapshot(ref.id, cached);
-
-  // Not mirrored (a collection the client does not sync): ask the server.
-  try {
-    const result = await local.request<{ doc: any }>(
-      `/api/collections/${encodeURIComponent(ref.collection)}/${encodeURIComponent(ref.id)}`
-    );
-    return docSnapshot(ref.id, result.doc);
-  } catch {
-    return docSnapshot(ref.id, null);
-  }
-}
 
 async function localSetDoc(ref: AnyRef, data: any, options?: { merge?: boolean }) {
   const result = await local.request<{ doc: any }>(
@@ -343,10 +276,10 @@ export const onSnapshot: typeof fsOnSnapshot = ((...args: any[]) =>
   useLocal() ? localOnSnapshot(args[0], args[1], args[2]) : (fsOnSnapshot as any)(...args)) as any;
 
 export const getDocs: typeof fsGetDocs = ((...args: any[]) =>
-  useLocal() ? localGetDocs(args[0]) : (fsGetDocs as any)(...args)) as any;
+  useLocal() ? getDocsLocal(args[0]) : (fsGetDocs as any)(...args)) as any;
 
 export const getDoc: typeof fsGetDoc = ((...args: any[]) =>
-  useLocal() ? localGetDoc(args[0]) : (fsGetDoc as any)(...args)) as any;
+  useLocal() ? getDocLocal(args[0]) : (fsGetDoc as any)(...args)) as any;
 
 export const setDoc: typeof fsSetDoc = ((...args: any[]) =>
   useLocal() ? localSetDoc(args[0], args[1], args[2]) : (fsSetDoc as any)(...args)) as any;

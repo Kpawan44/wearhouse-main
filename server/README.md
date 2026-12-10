@@ -258,6 +258,7 @@ start the task again.
 | Back up now | `npm run server:backup` |
 | Restart it | `Restart-ScheduledTask -TaskName "StockFlow Server"` |
 | Run the tests | `npm run server:test` |
+| Check the app end to end | `npm run test:workflows` |
 
 ### Roles
 
@@ -327,3 +328,4 @@ rather than merging against a history that no longer matches.
 | `src/backup.js` | Verified backup and pruning |
 | `test/api.test.js` | API and concurrency tests |
 | `test/browser.e2e.mjs` | Full-stack test in a real browser |
+| `test/workflows.e2e.mjs` | Warehouse jobs driven through the real UI |

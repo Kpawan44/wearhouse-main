@@ -61,10 +61,18 @@ Full installation, data migration, backups and outside access are covered in
 ## Tests
 
 ```bash
-npm run lint           # typecheck
-npm run server:test    # server API, roles, concurrency, ledger immutability
-npm run test:e2e       # full stack in a real browser (needs build:local first)
+npm run lint             # typecheck
+npm run server:test      # server API, roles, concurrency, ledger immutability
+npm run test:e2e         # full stack in a real browser
+npm run test:workflows   # real warehouse jobs driven through the UI
 ```
+
+The browser tests need `npm run build:local` first, plus Chrome and
+`npm install --no-save playwright-core`. `test:workflows` is the one to run
+before putting a change in front of the warehouse: it signs in, sets a first
+PIN, raises a multi-line dispatch, gets refused for overselling, moves stock
+between warehouses with a short receipt, opens every view, and then checks the
+books reconcile.
 
 ## Roles
 

@@ -16,6 +16,7 @@ import {
   DocumentData
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
+import { getDocLocal, getDocsLocal } from './data/localReads';
 
 // Firebase configuration matching mfgr-mfg-erp (pawan.kumar28111993@gmail.com)
 const firebaseConfig = {
@@ -95,8 +96,12 @@ if (!LOCAL_BACKEND) {
 
 // Helper to get doc with timeout, falling back to cache
 export async function getDocWithTimeout(docRef: any, timeoutMs: number = 8000): Promise<DocumentSnapshot<DocumentData, DocumentData>> {
+  // Much of the app imports getDoc/getDocs from this module rather than from
+  // the data façade. On the local backend those calls are served from the
+  // terminal's mirror; the Firestore timeout-and-cache dance below applies only
+  // to the Firebase backend.
   if (LOCAL_BACKEND) {
-    throw new Error('getDocWithTimeout is a Firestore helper and is not used on the local backend.');
+    return (await getDocLocal(docRef)) as any;
   }
   try {
     const cached = await getDocFromCache(docRef);
@@ -128,6 +133,9 @@ export async function getDocWithTimeout(docRef: any, timeoutMs: number = 8000): 
 
 // Helper to get docs with timeout, falling back to cache
 export async function getDocsWithTimeout(queryRef: any, timeoutMs: number = 8000): Promise<QuerySnapshot<DocumentData, DocumentData>> {
+  if (LOCAL_BACKEND) {
+    return (await getDocsLocal(queryRef)) as any;
+  }
   try {
     const cached = await getDocsFromCache(queryRef);
     if (cached && !cached.empty) {
